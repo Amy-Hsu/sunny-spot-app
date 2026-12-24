@@ -1,6 +1,6 @@
 // Keeps a copy of this page on the device, so it opens fast and also opens with no internet.
 // publish.sh stamps a new version below on every publish, so devices pick up the new files after an update.
-const CACHE = 'ss-page-20261223111942';
+const CACHE = 'ss-page-20261224094704';
 // Fonts come from another site; they are saved the first time they are used.
 const EXTRA = 'ss-extra-v1';
 const SHEETS = 'fonts.googleapis.com', FILES = 'fonts.gstatic.com';
@@ -22,19 +22,34 @@ self.addEventListener('activate', (e) => {
     .then(() => self.clients.claim()));
 });
 
+// One job per address at a time: when the page and this helper want the same file at the same moment, it is fetched
+// and saved once. (Side by side they would fetch it twice, and some browsers would then keep both copies.)
+const busy = new Map();
+function once(key, job) {
+  let p = busy.get(key);
+  if (!p) {
+    p = job().finally(() => { busy.delete(key); });
+    busy.set(key, p);
+  }
+  return p;
+}
+
+// A font file: fetched and saved, unless it is here already.
+const keepFile = (c, u) => once(u, async () => {
+  if (await c.match(u, { ignoreVary: true })) return;
+  const f = await fetch(u, outside);
+  if (!f.ok) throw new Error('missing');
+  await c.put(u, f);
+});
+
 // Saves a style sheet from the font site together with every font file it lists.
 // The sheet goes in last, so a saved sheet means its files are saved too.
-async function keepSheet(c, href, res) {
+const keepSheet = (c, href, res) => once(href, async () => {
   const css = await res.clone().text();
   const files = (css.match(/url\((https:[^)]+)\)/g) || []).map((s) => s.slice(4, -1)).filter((u) => host(u) === FILES);
-  await Promise.all(files.map(async (u) => {
-    if (await c.match(u, { ignoreVary: true })) return;
-    const f = await fetch(u, outside);
-    if (!f.ok) throw new Error('missing');
-    await c.put(u, f);
-  }));
+  await Promise.all([...new Set(files)].map((u) => keepFile(c, u)));
   await c.put(href, res);
-}
+});
 
 // The page may name its style sheet from the font site, to have it saved before the first time with no internet.
 self.addEventListener('message', (e) => {
@@ -42,6 +57,7 @@ self.addEventListener('message', (e) => {
   if (typeof href !== 'string' || host(href) !== SHEETS) return;
   e.waitUntil(caches.open(EXTRA).then(async (c) => {
     try {
+      if (busy.has(href)) { await busy.get(href); return; }       // it is being saved right now
       const had = await c.match(href, { ignoreVary: true });
       if (had && had.type !== 'opaque') return;
       const res = await fetch(href, outside);
@@ -86,9 +102,9 @@ async function font(e, req, sheet) {
     if (res.ok) e.waitUntil(keepSheet(c, req.url, res.clone()).catch(() => {}));
     return res;
   }
-  const res = await fetch(req);
-  if (res.ok) e.waitUntil(c.put(req.url, res.clone()).catch(() => {}));
-  return res;
+  // A font file: saved first, then handed out from the saved copy, so it is never fetched twice.
+  await keepFile(c, req.url).catch(() => {});
+  return (await c.match(req.url, { ignoreVary: true })) || fetch(req);
 }
 
 self.addEventListener('fetch', (e) => {
