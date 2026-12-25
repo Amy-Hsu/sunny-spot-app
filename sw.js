@@ -1,6 +1,6 @@
 // Keeps a copy of this page on the device, so it opens fast and also opens with no internet.
 // publish.sh stamps a new version below on every publish, so devices pick up the new files after an update.
-const CACHE = 'ss-page-20261224094704';
+const CACHE = 'ss-page-20261224220413';
 // Fonts come from another site; they are saved the first time they are used.
 const EXTRA = 'ss-extra-v1';
 const SHEETS = 'fonts.googleapis.com', FILES = 'fonts.gstatic.com';
